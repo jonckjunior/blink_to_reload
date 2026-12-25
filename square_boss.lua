@@ -1,3 +1,5 @@
+-- heavy. it takes space away from you
+
 square_boss = {}
 square_boss.__index = square_boss
 setmetatable(square_boss, { __index = boss })
@@ -5,43 +7,24 @@ setmetatable(square_boss, { __index = boss })
 function square_boss:new()
     local b = boss.new(self, 30)
     b.patterns = {
-        function()
-            return pattern.from_attacks(
-                square_halves_vertical(45, 30),
-                offset_attacks(square_halves_horizontal(45, 30), 45 + 30 + 30)
-            )
-        end,
-        function()
-            if rnd(1) < 0.5 then
-                return pattern.from_attacks(square_checker(30, 15))
-            else
-                return pattern.from_attacks(inverted_square_checker(30, 15))
-            end
-        end,
-        function()
-            return pattern.from_attacks(
-                square_sweep(30, 45),
-                offset_attacks(square_sweep(30, 45), 30 * 3 + 45)
-            )
-        end
+        square_board,
+        square_rows,
+        square_room
     }
-    b.extra_patterns = {}
-
     b.l = 20
-    b.path = {
-        { x = 20, y = 20 },
-        { x = 127 - 20, y = 20 },
-        { x = 127 - 20, y = 127 - 20 },
-        { x = 20, y = 127 - 20 }
-    }
-    b.path_idx = 1
-    b.idle_time = 30 * 2
-    b.idle_t = 0
-    b.speed = 1
-    b.x = b.path[1].x
-    b.y = b.path[1].y
+    -- it goes around the corners, clockwise
+    b.corner = 0
+    b.x, b.y = square_corner(0, 22)
+    b.wait = 60
+    b.speed = 0
     setmetatable(b, square_boss)
     return b
+end
+
+-- position of the i-th corner, m pixels away from the walls
+function square_corner(i, m)
+    i %= 4
+    return (i == 0 or i == 3) and m or 127 - m, i < 2 and m or 127 - m
 end
 
 function square_boss:bounds()
@@ -50,218 +33,158 @@ function square_boss:bounds()
 end
 
 function square_boss:move_update()
-    -- will be idle for a second
-    if self.idle_t > 0 then
-        self.idle_t -= 1
-        self.y += sin(frame_timer * 0.02) * 0.2
+    -- settles back after landing
+    self.l += (20 - self.l) * 0.2
+
+    if self.wait > 0 then
+        self.wait -= 1
+        if self.wait == 0 then
+            self.corner += 1
+            self.speed = 0
+        end
         return
     end
 
-    local dir = unitary_vector(
-        self.path[self.path_idx].x - self.x,
-        self.path[self.path_idx].y - self.y
-    )
-
+    self.speed += 0.2
+    local x, y = square_corner(self.corner, 22)
+    local dir = unitary_vector(x - self.x, y - self.y)
     self.x += dir.x * self.speed
     self.y += dir.y * self.speed
 
-    if point_distance({ x = self.x, y = self.y }, self.path[self.path_idx]) < 0.5 then
-        self.path_idx = (self.path_idx % #self.path) + 1
-        self.idle_t = self.idle_time
+    if point_distance(self, { x = x, y = y }) <= self.speed then
+        self.x = x
+        self.y = y
+        self.l = 27
+        self.wait = 90
+        shake = 5
+        fx_burst(x, y, 12, 5, 12, 7)
     end
 end
 
 function square_boss:check_collision_with_projectile(projectile)
-    local x0, y0, x1, y1 = self:bounds()
-    return square_circle_collision(
-        x0,
-        y0,
-        x1,
-        y1,
-        projectile.x,
-        projectile.y,
-        projectile.r
-    )
+    return self:check_collision_with_player(projectile)
 end
 
 function square_boss:check_collision_with_player(player)
     local x0, y0, x1, y1 = self:bounds()
-    return square_circle_collision(
-        x0,
-        y0,
-        x1,
-        y1,
-        player.x,
-        player.y,
-        player.r
-    )
+    return square_circle_collision(x0, y0, x1, y1, player.x, player.y, player.r)
 end
 
 function square_boss:draw_boss()
     local x0, y0, x1, y1 = self:bounds()
-
-    -- base body
-    rectfill(x0, y0, x1, y1, 8)
-
-    -- hp visualization
-    local hp_ratio = self.hp / self.max_hp
-
-    -- maximum number of layers we can draw
-    local max_layers = flr(min(x1 - x0, y1 - y0) / 2)
-
-    local layers = flr((1 - hp_ratio) * max_layers)
-
-    for i = 1, layers do
-        rect(
-            x0 + i,
-            y0 + i,
-            x1 - i,
-            y1 - i,
-            7
-        )
+    -- trembles right before leaving
+    if self.wait > 0 and self.wait < 25 then
+        local d = rnd(3) - 1.5
+        x0 += d
+        x1 += d
     end
-
+    rectfill(x0, y0, x1, y1, 8)
+    -- hp visualization
+    local h = self.hp / self.max_hp * self.l / 2
+    if self.hp < self.max_hp then rectfill(x0 + h, y0 + h, x1 - h, y1 - h, 7) end
     rect(x0, y0, x1, y1, 7)
 end
 
 function square_boss:take_damage()
     boss.take_damage(self)
     if self.hp == 20 then
-        add(
-            self.patterns, function()
-                return pattern.from_attacks(
-                    square_checker(30, 15),
-                    offset_attacks(inverted_square_checker(30, 15), 45)
-                )
-            end
-        )
-    end
-    if self.hp == 15 then
-        self.special_patterns = {
-            pattern.from_attacks(all_corners_increasing_squares(10, 5, 2, 30 * 60 * 5))
-        }
+        add(self.special_patterns, square_patrol(6, 0.0024))
     end
     if self.hp == 10 then
-        add(
-            self.special_patterns,
-            pattern.from_attacks({ rectangle_attack:new(50, 50, SCREEN.w - 50, SCREEN.h - 50, 30, 30 * 60 * 5) })
-        )
+        add(self.special_patterns, square_patrol(38, -0.004))
     end
 end
 
 -- patterns
 
-function square_sweep(delay, duration)
-    return {
-        rect_quadrant("tl", 0, duration),
-        rect_quadrant("tr", delay, duration),
-        rect_quadrant("br", delay * 2, duration),
-        rect_quadrant("bl", delay * 3, duration)
-    }
-end
-
-function rect_quadrant(q, delay, duration)
-    local x0, y0, x1, y1
-    local quadrants = {
-        tl = { 0, 0, SCREEN.hw, SCREEN.hh },
-        tr = { SCREEN.hw, 0, SCREEN.w, SCREEN.hh },
-        br = { SCREEN.hw, SCREEN.hh, SCREEN.w, SCREEN.h },
-        bl = { 0, SCREEN.hh, SCREEN.hw, SCREEN.h }
-    }
-
-    local r = quadrants[q]
-    return rectangle_attack:new(r[1], r[2], r[3], r[4], delay, duration)
-end
-
-function square_halves_horizontal(delay, duration)
-    return {
-        rectangle_attack:new(0, 0, SCREEN.w, SCREEN.hh, 0, duration),
-        rectangle_attack:new(0, SCREEN.hh, SCREEN.w, SCREEN.h, delay, duration)
-    }
-end
-
-function square_halves_vertical(delay, duration)
-    return {
-        rectangle_attack:new(0, 0, SCREEN.hw, SCREEN.h, 0, duration),
-        rectangle_attack:new(SCREEN.hw, 0, SCREEN.w, SCREEN.h, delay, duration)
-    }
-end
-
-function square_checker(delay, duration)
-    return {
-        rect_quadrant("tl", 0, duration),
-        rect_quadrant("br", 0, duration),
-        rect_quadrant("tr", delay, duration),
-        rect_quadrant("bl", delay, duration)
-    }
-end
-
-function inverted_square_checker(delay, duration)
-    return {
-        rect_quadrant("tl", delay, duration),
-        rect_quadrant("br", delay, duration),
-        rect_quadrant("tr", 0, duration),
-        rect_quadrant("bl", 0, duration)
-    }
-end
-
-function all_corners_increasing_squares(width, steps, delay, duration)
+-- 4x4 chess board, flipping
+function square_board()
     local attacks = {}
-    for atk in all(increasing_squares(0, 0, width, steps, delay, duration)) do
-        add(attacks, atk)
+    for step = 0, 3 do
+        for i = 0, 15 do
+            local x, y = i % 4, flr(i / 4)
+            if (x + y + step) % 2 == 0 then
+                add(attacks, rectangle_attack:new(x * 32, y * 32, x * 32 + 31, y * 32 + 31, step * 45, 18))
+            end
+        end
     end
-    for atk in all(increasing_squares(SCREEN.w - width, 0, width, steps, delay, duration)) do
-        add(attacks, atk)
-    end
-    for atk in all(increasing_squares(0, SCREEN.h - width, width, steps, delay, duration)) do
-        add(attacks, atk)
-    end
-    for atk in all(increasing_squares(SCREEN.w - width, SCREEN.h - width, width, steps, delay, duration)) do
-        add(attacks, atk)
-    end
-    return attacks
+    return pattern.from_attacks(attacks)
 end
 
-function increasing_squares(x0, y0, width, steps, delay, duration)
+-- walls crossing the arena, each one with a single gap
+function square_rows()
     local attacks = {}
-    local x1 = x0 + width
-    local y1 = y0 + width
-    for i = 0, steps - 1 do
+    local sideways = rnd(1) < 0.5
+    local gap = 48
+    for i = 0, 4 do
+        -- always reachable from the previous one
+        gap = mid(4, gap + rnd(100) - 50, 92)
+        for side in all({ { -1, gap }, { gap + 31, 128 } }) do
+            add(
+                attacks,
+                rectangle_attack:new(0, 0, 0, 0, i * 48, 125):with({
+                    tele = 45,
+                    movement = function(a)
+                        local d = a:is_active() and a.t or 0
+                        if sideways then
+                            a.x0, a.y0, a.x1, a.y1 = d, side[1], d + 9, side[2]
+                        else
+                            a.x0, a.y0, a.x1, a.y1 = side[1], d, side[2], d + 9
+                        end
+                    end
+                })
+            )
+        end
+    end
+    return pattern.from_attacks(attacks)
+end
+
+-- everything is dangerous, except for a room that wanders around
+function square_room()
+    local attacks = {}
+    local way = rnd(1) < 0.5 and 1 or -1
+    for i = 1, 4 do
         add(
             attacks,
-            rectangle_attack:new(x0 - i * width, y0 - i * width, x1 + i * width, y1 + i * width, delay * i, duration)
+            rectangle_attack:new(0, 0, 0, 0, 0, 270):with({
+                movement = function(a)
+                    local t = a:is_active() and a.t * way or 0
+                    local x, y = 64 + sin(t * 0.0037) * 24, 64 + sin(t * 0.0055) * 24
+                    local x0, y0, x1, y1 = x - 26, y - 26, x + 26, y + 26
+                    local walls = {
+                        { -1, -1, x0, 128 },
+                        { x1, -1, 128, 128 },
+                        { x0, -1, x1, y0 },
+                        { x0, y1, x1, 128 }
+                    }
+                    a.x0, a.y0, a.x1, a.y1 = unpack(walls[i])
+                end
+            })
         )
     end
-    return attacks
+    return pattern.from_attacks(attacks)
 end
 
-function swinging_squares(n, width, spacing, dist, speed)
-    local x0 = 2
-    local y0 = 2
+-- two small squares doing laps, until the end of the fight
+function square_patrol(m, speed)
     local attacks = {}
-
-    for i = 1, n do
-        local x1 = x0 + width
-        local rect
-
-        if i % 2 == 1 then
-            -- move down: start at top
-            local y1 = y0 + width
-            rect = rectangle_attack:new(x0, y0, x1, y1, 0, 240)
-            rect:move_down(dist, speed)
-        else
-            -- move up: start at bottom of swing
-            local y_start = y0 + dist
-            local y1 = y_start + width
-            rect = rectangle_attack:new(x0, y_start, x1, y1, 0, 240)
-            rect:move_up(dist, speed)
-        end
-
-        add(attacks, rect)
-
-        -- move x0 for the next rectangle
-        x0 = x0 + width + spacing
+    for i = 0, 1 do
+        local lap = i / 2
+        add(
+            attacks,
+            rectangle_attack:new(0, 0, 0, 0, 0, 9000):with({
+                solid = true,
+                movement = function(a)
+                    lap = (lap + speed) % 1
+                    local corner = flr(lap * 4)
+                    local k = lap * 4 - corner
+                    local x0, y0 = square_corner(corner, m)
+                    local x1, y1 = square_corner(corner + 1, m)
+                    local x, y = x0 + (x1 - x0) * k, y0 + (y1 - y0) * k
+                    a.x0, a.y0, a.x1, a.y1 = x - 4, y - 4, x + 4, y + 4
+                end
+            })
+        )
     end
-
-    return attacks
+    return pattern.from_attacks(attacks)
 end

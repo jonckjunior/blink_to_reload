@@ -1,22 +1,14 @@
 function update_collisions()
     -- check damage to player
     if world.boss and world.player then
-        if world.boss.current_pattern then
-            for attack in all(world.boss.current_pattern.attacks) do
-                if attack:is_active() and attack:check_collision(world.player) then
-                    emit({ type = "player_take_damage" })
-                end
-            end
-            for pat in all(world.boss.special_patterns) do
-                for attack in all(pat.attacks) do
-                    if attack:is_active() and attack:check_collision(world.player) then
-                        emit({ type = "player_take_damage" })
-                    end
-                end
+        for attack in all(world.boss:all_attacks()) do
+            if attack:is_active() and attack:check_collision(world.player) then
+                emit({ type = "player_take_damage" })
             end
         end
 
-        if world.boss:check_collision_with_player(world.player) then
+        -- can't be hurt by a boss that is still showing up
+        if world.boss.state == "active" and world.boss:check_collision_with_player(world.player) then
             emit({ type = "player_take_damage" })
         end
     end

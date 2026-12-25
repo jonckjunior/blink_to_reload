@@ -40,49 +40,21 @@ end
 -- 15 -> 0.5s
 -- 8 -> 0.25s
 
+transition_words = {
+    into_playing = { "blink", "to", "reload" },
+    into_menu = { "good", "job" },
+    into_menu_player_death = { "try", "again" }
+}
+
+-- one word every 0.5s, each stays for 8 frames
 function transition:draw()
-    if not self.active then return end
-    if self.phase == "into_playing" then
-        -- 0.5 - 0.75s
-        if self:is_in_between(15, 15 + 8) then
-            rectfill(0, 0, 127, 127, 0)
-            self:print_centered("blink")
-        elseif self:is_in_between(30, 30 + 8) then
-            rectfill(0, 0, 127, 127, 0)
-            self:print_centered("to")
-        elseif self:is_in_between(45, 45 + 8) then
-            rectfill(0, 0, 127, 127, 0)
-            self:print_centered("reload")
-        end
+    local word = transition_words[self.phase][flr(self.t / 15)]
+    if word and self.t % 15 <= 8 then
+        rectfill(0, 0, 127, 127, 0)
+        self:print_centered(word)
+    elseif self.phase == "into_menu" then
+        rectfill(0, 0, 127, 127, 0)
     end
-
-    if self.phase == "into_menu" then
-        -- 0.5 - 0.75s
-        if self:is_in_between(15, 15 + 8) then
-            rectfill(0, 0, 127, 127, 0)
-            self:print_centered("good")
-        elseif self:is_in_between(30, 30 + 8) then
-            rectfill(0, 0, 127, 127, 0)
-            self:print_centered("job")
-        else
-            rectfill(0, 0, 127, 127, 0)
-        end
-    end
-
-    if self.phase == "into_menu_player_death" then
-        -- 0.5 - 0.75s
-        if self:is_in_between(15, 15 + 8) then
-            rectfill(0, 0, 127, 127, 0)
-            self:print_centered("try")
-        elseif self:is_in_between(30, 30 + 8) then
-            rectfill(0, 0, 127, 127, 0)
-            self:print_centered("again")
-        end
-    end
-end
-
-function transition:is_in_between(x, y)
-    return x <= self.t and self.t <= y
 end
 
 function transition:print_centered(txt)

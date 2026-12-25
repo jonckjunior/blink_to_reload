@@ -1,3 +1,5 @@
+-- bouncy. it never stops
+
 circle_boss = {}
 circle_boss.__index = circle_boss
 setmetatable(circle_boss, { __index = boss })
@@ -5,54 +7,42 @@ setmetatable(circle_boss, { __index = boss })
 function circle_boss:new()
     local b = boss.new(self, 30)
     b.patterns = {
-        function()
-            return circle_boss_pattern_1()
-        end,
-        function()
-            return circle_boss_pattern_2()
-        end,
-        function()
-            return circle_boss_pattern_3()
-        end
+        circle_spiral,
+        circle_bubbles,
+        circle_bouncers
     }
-    b.extra_patterns = {}
-    b.special_patterns = {}
-
-    b.path_idx = 1
-    b.idle_time = 30 * 2
-    b.idle_t = 0
-    b.speed = 1
-    b.r = 5
+    b.x = 100
+    b.y = 40
+    b.r = 8
+    b.dx = -0.9
+    b.dy = 0.7
+    -- positive is wide, negative is tall
+    b.squash = 0
     setmetatable(b, circle_boss)
     return b
 end
 
-function circle_boss:take_damage()
-    boss.take_damage(self)
-    if self.hp == 20 then
-        local r = 6
-        local atk = ring_attack:new(0, 0, r, 0, 30 * 60 * 5):with_movement(function(a)
-            a._t = (a._t or 0) + 0.01
-            a.r = r + sin(a._t) * 15
-            if world.boss then
-                a.x = world.boss.x
-                a.y = world.boss.y
-            end
-        end)
-        add(self.special_patterns, pattern.from_attacks({ atk }))
-    end
-    if self.hp == 15 then
-        add(self.special_patterns, pattern.from_attacks(following_circles(1200, 15, 15)))
-    end
+-- moves anything with x, y, dx, dy and r, keeping it inside the arena
+-- returns true when it hits a wall
+function bounce(o)
+    o.x += o.dx
+    o.y += o.dy
+    local x, y = mid(o.r, o.x, 127 - o.r), mid(o.r, o.y, 127 - o.r)
+    local hit_x, hit_y = x != o.x, y != o.y
+    if hit_x then o.dx *= -1 end
+    if hit_y then o.dy *= -1 end
+    o.x = x
+    o.y = y
+    return hit_x or hit_y, hit_x
 end
 
 function circle_boss:move_update()
-    self.t = (self.t or 0) + 0.005
-    local cx, cy = 64, 64
-    local r = 40
-
-    self.x = cx + cos(self.t) * r
-    self.y = cy + sin(self.t) * r
+    self.squash *= 0.85
+    local hit, sideways = bounce(self)
+    if hit then
+        self.squash = sideways and -4 or 4
+        fx_ring(self.x, self.y, 8, 18, 8, 8)
+    end
 end
 
 function circle_boss:check_collision_with_projectile(projectile)
@@ -60,216 +50,112 @@ function circle_boss:check_collision_with_projectile(projectile)
 end
 
 function circle_boss:check_collision_with_player(player)
-    return circle_collision(self.x, self.y, self.r + 1, player.x, player.y, player.r)
+    return circle_collision(self.x, self.y, self.r - 1, player.x, player.y, player.r)
 end
 
 function circle_boss:draw_boss()
-    circfill(self.x, self.y, self.r, 8)
-    -- hp visualization
-    local hp_ratio = self.hp / self.max_hp
-    local number_of_rings = flr((1 - hp_ratio) * self.r)
-
-    for i = 1, number_of_rings do
-        circ(self.x, self.y, self.r - i, 7)
+    local function body(r, col, draw_fn)
+        local w, h = r + self.squash * r / 8, r - self.squash * r / 8
+        draw_fn(self.x - w, self.y - h, self.x + w, self.y + h, col)
     end
-    circ(self.x, self.y, self.r, 7)
+    body(self.r, 8, ovalfill)
+    -- hp visualization
+    if self.hp < self.max_hp then body((1 - self.hp / self.max_hp) * self.r, 7, ovalfill) end
+    body(self.r, 7, oval)
+end
+
+function circle_boss:take_damage()
+    boss.take_damage(self)
+    if self.hp == 20 then
+        add(self.special_patterns, circle_moons(20, 0.008))
+    end
+    if self.hp == 10 then
+        add(self.special_patterns, circle_moons(38, -0.005))
+    end
 end
 
 -- patterns
 
-function following_circles(steps, delay, active)
-    local attacks = {}
-    for i = 0, steps - 1 do
-        add(
-            attacks,
-            ring_attack:new(rnd(127), rnd(127), 7, delay * i, active):with_startup(attack:on_player())
-        )
-    end
-    return attacks
-end
-
-function pulse_rings(n, delay, active)
-    local attacks = {}
-    for i = 0, n - 1 do
-        add(
-            attacks,
-            ring_attack:new(0, 0, 3 + i * 2, delay * i, active):with_movement(attack:on_boss())
-        )
-    end
-    return attacks
-end
-
-function breathing_rings(active, r)
-    local attacks = {}
-    add(attacks, breathing_ring(r, 0, 0, active))
-    add(attacks, breathing_ring(r, SCREEN.w, SCREEN.h, active))
-    add(attacks, breathing_ring(r, SCREEN.w, 0, active))
-    add(attacks, breathing_ring(r, 0, SCREEN.h, active))
-    return attacks
-end
-
-function breathing_rings_diagonal(active, r)
-    local attacks = {}
-    add(attacks, breathing_ring(r, SCREEN.w / 2, 0, active))
-    add(attacks, breathing_ring(r, SCREEN.w / 2, SCREEN.h, active))
-    add(attacks, breathing_ring(r, 0, SCREEN.h / 2, active))
-    add(attacks, breathing_ring(r, SCREEN.w, SCREEN.h / 2, active))
-    return attacks
-end
-
-function breathing_ring(r, x, y, active)
-    local atk = ring_attack:new(x, y, r, 0, active)
-    atk:with_movement(function(a)
-        a._t = (a._t or 0) + 0.03
-        a.r = r + sin(a._t) * 10
-    end)
-    return atk
-end
-
-function swinging_circles(n, r, spacing, dist, speed)
-    local x = 2
-    local y = 2
-    local attacks = {}
-
-    for i = 1, n do
-        local rect
-
-        if i % 2 == 1 then
-            -- move down: start at top
-            rect = ring_attack:new(x, y, r, 0, 240)
-            rect:move_down(dist, speed)
-        else
-            -- move up: start at bottom of swing
-            local y_start = y + dist
-            rect = ring_attack:new(x, y_start, r, 0, 240)
-            rect:move_up(dist, speed)
-        end
-
-        add(attacks, rect)
-
-        -- move x for the next rectangle
-        x = x + r + spacing
-    end
-
-    return attacks
-end
-
-function swinging_rings(n, r, spacing, dist, speed)
-    local x = 10
-    local y = 10
-    local attacks = {}
-
-    for i = 1, n do
-        local atk
-
-        if i % 2 == 1 then
-            -- move down: start at top
-            atk = ring_attack:new(x, y, r, 0, 240)
-            atk:move_down(dist, speed)
-        else
-            -- move up: start at bottom of swing
-            local y_start = y + dist
-            atk = ring_attack:new(x, y_start, r, 0, 240)
-            atk:move_up(dist, speed)
-        end
-
-        add(attacks, atk)
-
-        -- move x for next ring
-        x = x + r + spacing
-    end
-
-    return attacks
-end
-
-function circle_boss_pattern_1()
-    local r = 10
-    local duration = 30 * 12
-    return pattern.from_attacks(
-        breathing_rings(duration, 50),
-        { ring_attack:new(r, SCREEN.h / 2, r, 0, duration):move_right(SCREEN.w - r - r, 0.1) },
-        { ring_attack:new(SCREEN.w / 2, r, r, 0, duration):move_down(SCREEN.h - r - r, 0.1) }
-    )
-end
-
-function circle_boss_pattern_2()
-    return pattern.from_attacks(rain_ball())
-end
-
-function circle_boss_pattern_3()
-    local r = 10
-    local duration = 30 * 12
-    local dist = SCREEN.w - r - r
-    local speed = 0.1
-    return pattern.from_attacks(
-        breathing_rings_diagonal(duration, 30),
-        { ring_attack:new(r, r, r, 0, duration):with_movement(movement_out_and_back(1, 1, dist, speed)) },
-        { ring_attack:new(r, SCREEN.h - r, r, 0, duration):with_movement(movement_out_and_back(1, -1, dist, speed)) }
-    )
-end
-
-function create_falling_ball_targetting_player(n, delay)
-    local r = 5
-    local attacks = {}
-    for i = 0, n - 1 do
-        local ra = ring_attack:new(
-            0, -r, r, delay * i, 30 * 4
-        ):with_movement(function(a)
-            a.y += 1.0
-        end):with_startup(function(a)
-            if world.player != nil then
-                a.x = world.player.x
+-- a ball that flies away once it's active. start_fn decides where from
+function flying_ball(r, start_t, tele, angle, start_fn)
+    return ring_attack:new(0, 0, r, start_t, 100):with({
+        tele = tele,
+        solid = true,
+        movement = function(a)
+            if a:is_active() then
+                a.x += cos(angle) * 1.3
+                a.y += sin(angle) * 1.3
+            else
+                start_fn(a)
             end
-        end)
-        add(attacks, ra)
-    end
-    return attacks
+        end
+    })
 end
 
-function rain_ball()
+function circle_spiral()
     local attacks = {}
-    local r = 3
-    local delay = 45
-    for j = 1, 10 do
-        for i = 1, flr(SCREEN.w / (r * 4)) do
-            local delta = flr(rnd(30))
-            local attack = ring_attack:new(
-                i * r * 4, -r, r, j * delay + delta, 30 * 5
-            ):with_movement(function(a)
-                a._t = (a._t or 0) + 0.03
-                a.r = r + sin(a._t) * 3
-                if a.phase == "active" then
-                    a.y += 1.0
-                end
-            end)
+    local angle, turn = rnd(1), rnd(1) < 0.5 and 0.09 or -0.09
+    for i = 0, 44 do
+        add(attacks, flying_ball(3, i * 6, 20, angle + i * turn, function(a)
+            a.x = world.boss.x
+            a.y = world.boss.y
+        end))
+    end
+    return pattern.from_attacks(attacks)
+end
 
-            add(attacks, attack)
+-- big bubbles on the player, that pop into small ones
+function circle_bubbles()
+    local attacks = {}
+    for i = 0, 4 do
+        local bubble = ring_attack:new(0, 0, 16, i * 50, 10):with({ tele = 45, on_startup = start_on_player })
+        add(attacks, bubble)
+        for j = 0, 5 do
+            add(attacks, flying_ball(2, i * 50 + 30, 25, j / 6 + i / 12, function(a)
+                a.x = bubble.x
+                a.y = bubble.y
+            end))
         end
     end
-    return attacks
+    return pattern.from_attacks(attacks)
 end
 
-function create_falling_balls(delay)
-    return {
-        ring_attack:new(0, -25, 25, delay, 30 * 15):with_movement(function(a)
-            a.y += 0.4
-        end),
-        ring_attack:new(SCREEN.w, -25, 25, delay, 30 * 15):with_movement(function(a)
-            a.y += 0.4
-        end),
-        ring_attack:new(SCREEN.w / 2, -25, 25, delay, 30 * 15):with_movement(function(a)
-            a.y += 0.4
-        end)
-    }
+function circle_bouncers()
+    local attacks = {}
+    for i = 0, 2 do
+        local angle = rnd(1)
+        add(
+            attacks,
+            ring_attack:new(24 + i * 40, 24 + rnd(80), 9, i * 20, 280):with({
+                dx = cos(angle) * 1.4,
+                dy = sin(angle) * 1.4,
+                movement = function(a)
+                    if a:is_active() and bounce(a) then
+                        fx_ring(a.x, a.y, 9, 15, 6, 8)
+                    end
+                end
+            })
+        )
+    end
+    return pattern.from_attacks(attacks)
 end
 
-function create_lateral_balls(delay)
-    return {
-        ring_attack:new(-5, 25, 5, delay, 30 * 15):with_movement(function(a)
-            a.x += 0.8
-        end),
-        ring_attack:new(-5, SCREEN.h - 25, 5, delay, 30 * 15):with_movement(function(a)
-            a.x += 0.8
-        end)
-    }
+-- three moons around the boss, until the end of the fight
+function circle_moons(dist, speed)
+    local attacks = {}
+    for i = 0, 2 do
+        local angle = i / 3
+        add(
+            attacks,
+            ring_attack:new(0, 0, 3, 0, 9000):with({
+                solid = true,
+                movement = function(a)
+                    angle += speed
+                    a.x = world.boss.x + cos(angle) * dist
+                    a.y = world.boss.y + sin(angle) * dist
+                end
+            })
+        )
+    end
+    return pattern.from_attacks(attacks)
 end
