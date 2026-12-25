@@ -32,6 +32,8 @@ function player:update()
         self.reload_t -= 1
         if self.reload_t == 0 then
             self.has_ammo = true
+            fx_ring(self.x, self.y, 10, 3, 6, 7)
+            sfx(4)
         end
     end
 
@@ -75,7 +77,7 @@ function draw_crosshair()
     if world.player then
         local dx = world.player.aim_x - world.player.x
         local dy = world.player.aim_y - world.player.y
-        local length = sqrt(dx * dx + dy * dy)
+        local length = max(sqrt(dx * dx + dy * dy), 0.1)
         local xn = dx / length
         local yn = dy / length
         local step = 10
@@ -134,10 +136,13 @@ function player:check_mouse()
     self.aim_x = stat(32)
     self.aim_y = stat(33)
 
-    if stat(34) == 1 then
+    -- it's a bitmask, so both buttons can be down at once
+    local buttons = stat(34)
+    if buttons & 1 > 0 then
         -- left click, player is shooting
         self.shoot_buffer = self.buffer_max
-    elseif stat(34) == 2 then
+    end
+    if buttons & 2 > 0 then
         -- right click, player is blinking
         self.blink_buffer = self.buffer_max
     end
@@ -161,6 +166,10 @@ function player:blink(tx, ty)
     local dx = tx - self.x
     local dy = ty - self.y
     local length = sqrt(dx * dx + dy * dy)
+    if length <= 0.1 then
+        dx = 1
+        length = 1
+    end
     dx /= length
     dy /= length
     local dash_length = min(length, self.max_dash_length)
@@ -168,7 +177,13 @@ function player:blink(tx, ty)
 
     local x = self.x + dx * dash_length
     local y = self.y + dy * dash_length
+    local x0, y0 = self.x, self.y
     self:set_movement(x, y)
+    self:blink_fx(x0, y0)
+
+    if world.boss and world.boss.on_player_blink then
+        world.boss:on_player_blink(self.x, self.y)
+    end
 
     if self.has_ammo == false then
         self.reload_t = self.reload_max_t
@@ -176,6 +191,20 @@ function player:blink(tx, ty)
 
     self.cooldown_t = self.cooldown_max_t
     self.i_frames = max(self.i_frames, 5)
+end
+
+-- afterimages from where the player was to where they are now
+function player:blink_fx(x0, y0)
+    for i = 0, 4 do
+        fx:new(
+            x0 + (self.x - x0) * i / 5, y0 + (self.y - y0) * i / 5, 5 + i * 2, function(f, k)
+                circ(f.x, f.y, 3 * (1 - k), k < 0.5 and 6 or 5)
+            end
+        )
+    end
+    fx_ring(x0, y0, 3, 12, 8, 6)
+    fx_burst(self.x, self.y, 6, 2, 8, 7)
+    sfx(3)
 end
 
 function player:try_shoot(tx, ty)
@@ -203,6 +232,8 @@ function player:shoot(tx, ty)
         dy
     )
     self.has_ammo = false
+    fx_ring(self.x + dx * 5, self.y + dy * 5, 1, 5, 4, 7)
+    sfx(2)
 end
 
 function player:take_damage()
@@ -214,6 +245,9 @@ function player:take_damage()
     self.i_frames = 30
     shake = 10
     red_frame = 2
+    freeze = 4
+    fx_burst(self.x, self.y, 12, 4, 14, 8)
+    sfx(6)
 
     if self.hp <= 0 then
         emit({ type = 'player_death' })
@@ -221,6 +255,9 @@ function player:take_damage()
 end
 
 function player:die()
+    music(-1, 500)
+    fx_burst(self.x, self.y, 24, 5, 40, 7)
+    fx_ring(self.x, self.y, 3, 40, 25, 8)
     world.player = nil
 end
 
@@ -246,12 +283,13 @@ function player_shot:update()
     self.x += self.dx * 10
     self.y += self.dy * 10
 
-    if self.x > 140 or self.y > 140 or self.x < -5 or self.y < -5 then
+    if self.x > 130 or self.y > 130 or self.x < -5 or self.y < -5 then
         self:explode()
     end
 end
 
 function player_shot:draw()
+    line(self.x, self.y, self.x - self.dx * 9, self.y - self.dy * 9, 6)
     circfill(self.x, self.y, self.r, 7)
 end
 

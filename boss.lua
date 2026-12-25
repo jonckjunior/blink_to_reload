@@ -10,6 +10,7 @@ boss.__index = boss
 -- move_update
 -- check_collision_with_projectile
 -- check_collision_with_player
+-- draw_boss
 
 function boss:new(hp)
     local p = {
@@ -22,39 +23,26 @@ function boss:new(hp)
         current_pattern = nil,
         special_patterns = {},
         pattern_index = 1,
-        state = "spawning", -- spawning | intro | active | dead
-        state_t = 0
+        state = "intro", -- intro | active
+        state_t = 0,
+        hurt_t = 0
     }
     return setmetatable(p, boss)
 end
 
 function boss:update()
     self.state_t += 1
-    if self.state == "spawning" then
-        self:update_spawning()
-        return
-    elseif self.state == "intro" then
+    if self.hurt_t > 0 then self.hurt_t -= 1 end
+    if self.state == "intro" then
         self:update_intro()
-        return
     elseif self.state == "active" then
         self:update_active()
     end
 end
 
-function boss:update_spawning()
-    -- wait for transition to finish
-    -- if not transition.active then
-    --     self.state = "intro"
-    --     self.state_t = 0
-    -- end
-    self.state = "intro"
-    self.state_t = 0
-end
-
 function boss:update_intro()
     -- example: small delay or animation
-    if self.state_t > 60 then
-        -- 2 seconds @ 30fps
+    if self.state_t > 80 then
         self.state = "active"
         self.state_t = 0
         shake = 10
@@ -82,14 +70,16 @@ function boss:update_active()
     end
 end
 
+-- rings close in while the body flickers into existence
 function boss:draw_intro()
+    local k = self.state_t / 80
+    for i = 1, 3 do
+        circ(self.x, self.y, (1 - k) * i * 40, 8)
+    end
+    if rnd(1) < k * k then self:draw_boss() end
 end
 
 function boss:draw()
-    if self.state == "spawning" then
-        return
-    end
-
     if self.state == "intro" then
         self:draw_intro()
         return
@@ -106,11 +96,10 @@ function boss:draw()
         if a:is_active() then a:draw() end
     end
 
+    -- all white for a moment when hit
+    if self.hurt_t > 0 then pal(8, 7) end
     self:draw_boss()
-end
-
-function boss:draw_boss()
-    assert(false)
+    pal()
 end
 
 function boss:all_attacks()
@@ -131,20 +120,12 @@ function boss:all_attacks()
     return out
 end
 
-function boss:move_update()
-    assert(false)
-end
-
-function boss:check_collision_with_player(player)
-    assert(false)
-end
-
-function boss:check_collision_with_projectile(projectile)
-    assert(false)
-end
-
 function boss:hit_by_projectile(projectile)
     projectile:explode()
+    fx_burst(projectile.x, projectile.y, 8, 4, 10, 8)
+    self.hurt_t = 4
+    freeze = 2
+    sfx(5)
     self:take_damage()
 end
 
@@ -152,6 +133,15 @@ function boss:take_damage()
     self.hp -= 1
     if self.hp <= 0 then
         emit({ type = "boss_death" })
+    elseif self.hp % 10 == 0 then
+        -- every boss gets harder at 20 and 10
+        shake = 12
+        freeze = 5
+        fx_ring(self.x, self.y, 5, 90, 20, 7)
+        fx_ring(self.x, self.y, 5, 60, 20, 8)
+        sfx(7)
+        -- faster version of the same song
+        if self.hp == 10 then play_song(menu.selected * 8 + 4) end
     end
 end
 
@@ -160,132 +150,13 @@ function boss:die()
         local dx, dy = rnd(2) - 1, rnd(2) - 1
         particle:new(self.x + dx * 10, self.y + dy * 10, i, 3, 8)
     end
+    fx_burst(self.x, self.y, 30, 8, 40, 7)
+    fx_ring(self.x, self.y, 5, 120, 30, 7)
+    freeze = 10
+    shake = 20
+    white_frame = 2
+    sfx(8)
+    music(-1, 500)
+    save_time()
     world.boss = nil
 end
-
--- test_boss for patterns
-test_boss = {}
-test_boss.__index = test_boss
-setmetatable(test_boss, { __index = boss })
-
-function test_boss:new()
-    local b = boss.new(self, 30)
-    b.patterns = {
-        function()
-            return pattern.from_attacks(sweep_attacks("left_right", 12, 15))
-        end
-    }
-    b.r = 5
-    setmetatable(b, test_boss)
-    return b
-end
-
-function test_boss:check_collision_with_projectile(projectile)
-    return false
-end
-
-function test_boss:check_collision_with_player(player)
-    return false
-end
-
--- end of test_boss
-
--- start tutorial_boss
-tutorial_boss = {}
-tutorial_boss.__index = tutorial_boss
-setmetatable(tutorial_boss, { __index = boss })
-
-function tutorial_boss:new()
-    local b = boss.new(self, 30)
-    b.patterns = self:basic_patterns(16, 30)
-    b.extra_patterns = {}
-    b.basic_width = 16
-    b.basic_active = 30
-    b.r = 5
-    setmetatable(b, tutorial_boss)
-    return b
-end
-
-function tutorial_boss:rebuild_patterns()
-    self.patterns = self:basic_patterns(self.basic_width, self.basic_active)
-    for f in all(self.extra_patterns) do
-        add(self.patterns, f)
-    end
-    self.pattern_index = #self.patterns
-end
-
-function tutorial_boss:take_damage()
-    boss.take_damage(self)
-    if self.hp == 20 then
-        self.basic_active = 15
-        add(
-            self.extra_patterns, function()
-                return pattern.from_attacks(
-                    sweep_attacks("bottom_up", 16, 15), -- Starts immediately
-                    offset_attacks(sweep_attacks("top_down", 16, 15), 60) -- Delayed by 2s (60 frames @ 30fps)
-                )
-            end
-        )
-        self:rebuild_patterns()
-    end
-    if self.hp == 10 then
-        self.basic_active = 10
-        add(
-            self.extra_patterns,
-            function()
-                -- More complex: Parallel + sequenced combo
-                local parallel_left_right = { sweep_attacks("left_right", 12, 15), sweep_attacks("right_left", 12, 15) }
-                -- Start together
-                local follow_up = offset_attacks(sweep_attacks("bottom_up", 16, 15), 90)
-                -- 3s after
-                return pattern.from_attacks(parallel_left_right[1], parallel_left_right[2], follow_up)
-            end
-        )
-        self:rebuild_patterns()
-    end
-end
-
-function tutorial_boss:basic_patterns(width, active)
-    return {
-        function()
-            return pattern.from_attacks(sweep_attacks("bottom_up", width, active))
-        end,
-        function()
-            return pattern.from_attacks(sweep_attacks("left_right", width, active))
-        end,
-        function()
-            return pattern.from_attacks(sweep_attacks("top_down", width, active))
-        end,
-        function()
-            return pattern.from_attacks(sweep_attacks("right_left", width, active))
-        end
-    }
-end
-
-function tutorial_boss:draw()
-    boss.draw(self)
-    -- base body
-    circfill(self.x, self.y, self.r, 8)
-
-    -- hp visualization
-    local hp_ratio = self.hp / self.max_hp
-    local number_of_rings = flr((1 - hp_ratio) * self.r)
-
-    for i = 1, number_of_rings do
-        circfill(self.x, self.y, i, 7)
-    end
-end
-
-function tutorial_boss:check_collision_with_projectile(projectile)
-    return circle_collision(self.x, self.y, self.r, projectile.x, projectile.y, projectile.r)
-end
-
-function tutorial_boss:check_collision_with_player(player)
-    return circle_collision(self.x, self.y, self.r, player.x, player.y, player.r)
-end
-
-function tutorial_boss:move_update()
-    self.y = 64 + sin(frame_timer * 0.015) * 8
-end
-
--- end of tutorial_boss

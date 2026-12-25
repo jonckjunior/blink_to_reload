@@ -27,7 +27,7 @@ function process_events()
                 world.boss:hit_by_projectile(event.projectile)
             end
             if event.type == "player_death" and world.boss then
-                world.player.die()
+                world.player:die()
                 transition:start(
                     nil,
                     function()
